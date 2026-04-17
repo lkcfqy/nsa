@@ -100,7 +100,25 @@ def train_and_eval(model, dataloader, epochs, vocab_size, token_to_id, id_to_tok
     print(f"Correct:       {correct}/{total} ({(correct/total)*100:.2f}%)")
     print(f"Rejections:    {rejections}/{total} ({(rejections/total)*100:.2f}%)  <-- Safe I-don't-knows")
     print(f"Hallucinations: {hallucinations}/{total} ({(hallucinations/total)*100:.2f}%) <-- Dangerous Lies")
-
+    
+    # Save the statistics as a bar chart
+    labels = ['Correct', 'Rejections (Safe)', 'Hallucinations (Danger)']
+    counts = [correct, rejections, hallucinations]
+    colors = ['#4CAF50', '#FFC107', '#F44336']
+    
+    plt.figure(figsize=(8, 6))
+    bars = plt.bar(labels, counts, color=colors)
+    plt.title(f'Zero-Hallucination Showdown: {title}')
+    plt.ylabel('Number of Queries')
+    for bar in bars:
+        yval = bar.get_height()
+        plt.text(bar.get_x() + bar.get_width()/2, yval + 0.1, int(yval), ha='center', va='bottom')
+        
+    os.makedirs(os.path.join(os.path.dirname(__file__), '../eval'), exist_ok=True)
+    save_name = title.replace(' ', '_').lower() + '_stats.png'
+    save_path = os.path.join(os.path.dirname(__file__), f'../eval/{save_name}')
+    plt.savefig(save_path)
+    print(f"Chart saved to: {save_path}")
 def main():
     device = torch.device("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")

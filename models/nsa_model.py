@@ -25,8 +25,8 @@ class NSA_MVP(nn.Module):
         
         # 2. Continuous Perception
         if HAS_MAMBA and not enforce_simple:
-            # We are on Colab / CUDA Linux with Official Package
-            print("[Info] Native CUDA Mamba-SSM Detected. Engaging hyper-drive.")
+            # We are on Local Linux / GPU with Official Package
+            print("[Info] Native CUDA Mamba-SSM Detected. Engaging hyper-drive on Local GPU.")
             self.ssm = Mamba(d_model=d_model, d_state=d_state, d_conv=4, expand=2)
             self.is_native_mamba = True
         else:

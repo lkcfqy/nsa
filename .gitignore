@@ -25,3 +25,8 @@ htmlcov/
 fb15k237/
 __MACOSX/
 .DS_Store
+
+# Memory states and models
+*.pt
+*.pth
+data/synthetic/

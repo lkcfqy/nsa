@@ -1,0 +1,25 @@
+name: nsa
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pytorch
+  - torchvision
+  - torchaudio
+  - pytorch-cuda=11.8
+  - cuda-toolkit=11.8
+  - c-compiler
+  - cxx-compiler
+  - networkx
+  - matplotlib
+  - jupyter
+  - pip
+
+# 注意 (ATTENTION):
+# 为了防止 WSL 或内存有限的机器在编译庞大的 C++ 扩展时崩溃，
+# 原生 Mamba 的安装已从本文件中移除。
+# 环境创建完成后，请务必参考项目根目录的 README.md，
+# 使用 MAX_JOBS=1 参数单独进行安全编译安装！

@@ -41,6 +41,15 @@ class ItemMemory:
         idx = torch.argmax(similarities).item()
         return idx, self.names[idx]
 
+    def add_concepts(self, new_names):
+        if not new_names:
+            return
+        self.names.extend(new_names)
+        self.num_items = len(self.names)
+        new_memory = torch.sign(torch.randn(len(new_names), self.dim, device=self.memory.device)).to(torch.int8)
+        new_memory[new_memory == 0] = 1
+        self.memory = torch.cat([self.memory, new_memory], dim=0)
+
 class ResonatorNetwork:
     def __init__(self, memories, max_iters=10):
         # memories: list of ItemMemory
