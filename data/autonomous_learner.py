@@ -4,6 +4,7 @@ import json
 import time
 import random
 import re
+import glob
 import requests
 from bs4 import BeautifulSoup
 import torch
@@ -14,30 +15,64 @@ from models.hdc_resonator import HDC_Math, ItemMemory
 import warnings
 warnings.simplefilter("ignore")
 
-BRAIN_PATH = os.path.join(os.path.dirname(__file__), 'synthetic/nsa_brain.pt')
+DATA_DIR = os.path.join(os.path.dirname(__file__), 'synthetic')
+DICT_PATH = os.path.join(DATA_DIR, 'nsa_dict.pt')
+MAX_FACTS_PER_CHUNK = 10000
+HDC_DIM = 100000
+
+def get_latest_chunk_idx():
+    chunks = glob.glob(os.path.join(DATA_DIR, 'nsa_brain_chunk_*.pt'))
+    if not chunks:
+        return 0
+    indices = []
+    for c in chunks:
+        match = re.search(r'chunk_(\d+)\.pt', c)
+        if match:
+            indices.append(int(match.group(1)))
+    return max(indices) if indices else 0
 
 def load_brain():
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    if os.path.exists(BRAIN_PATH):
-        state = torch.load(BRAIN_PATH, map_location=device, weights_only=False)
-        global_memory = state['global_graph_memory']
+    
+    # Load Dict
+    if os.path.exists(DICT_PATH):
+        state = torch.load(DICT_PATH, map_location=device, weights_only=False)
         vocab_list = state['vocab_list']
         item_mem_tensor = state['item_memory_tensor']
-        
-        memory_bank = ItemMemory(vocab_list, dim=global_memory.shape[0], device=device)
+        memory_bank = ItemMemory(vocab_list, dim=HDC_DIM, device=device)
         memory_bank.memory = item_mem_tensor
-        return global_memory, memory_bank, vocab_list, device
     else:
-        print("[System] No existing brain found. Starting fresh...")
-        return None, None, [], device
+        print("[System] No dict found. Starting fresh...")
+        vocab_list = ["_init_"]
+        memory_bank = ItemMemory(vocab_list, dim=HDC_DIM, device=device)
+        
+    # Load Latest Chunk
+    chunk_idx = get_latest_chunk_idx()
+    chunk_path = os.path.join(DATA_DIR, f'nsa_brain_chunk_{chunk_idx}.pt')
+    
+    if os.path.exists(chunk_path):
+        state = torch.load(chunk_path, map_location=device, weights_only=False)
+        global_memory = state['global_graph_memory']
+        fact_count = state.get('fact_count', 0)
+    else:
+        global_memory = torch.zeros(HDC_DIM, dtype=torch.int32, device=device)
+        fact_count = 0
+        
+    return global_memory, memory_bank, vocab_list, chunk_idx, fact_count, device
 
-def save_brain(global_memory, memory_bank, vocab_list):
-    state = {
-        'global_graph_memory': global_memory,
+def save_brain(global_memory, memory_bank, vocab_list, chunk_idx, fact_count):
+    # Save Dict
+    torch.save({
         'vocab_list': vocab_list,
         'item_memory_tensor': memory_bank.memory
-    }
-    torch.save(state, BRAIN_PATH)
+    }, DICT_PATH)
+    
+    # Save Chunk
+    chunk_path = os.path.join(DATA_DIR, f'nsa_brain_chunk_{chunk_idx}.pt')
+    torch.save({
+        'global_graph_memory': global_memory,
+        'fact_count': fact_count
+    }, chunk_path)
 
 def fetch_wiki_page(title):
     url = f"https://en.wikipedia.org/wiki/{title}"
@@ -54,11 +89,10 @@ def fetch_wiki_page(title):
             text = p.get_text().strip()
             if len(text) > 50:
                 content += text + " "
-                if len(content) > 1500: # read first ~1500 chars to save LLM time
+                if len(content) > 1500:
                     break
         content = re.sub(r'\[\d+\]', '', content)
         
-        # Extract links
         links = []
         for a in soup.find_all('a', href=True):
             href = a.get('href', '')
@@ -94,22 +128,24 @@ def run_surfing_daemon(start_topic):
     queue = [start_topic]
     visited = set()
     
-    global_memory, memory_bank, vocab_list, device = load_brain()
-    
-    # If no brain, init
-    if global_memory is None:
-        HDC_DIM = 1000000
-        global_memory = torch.zeros(HDC_DIM, dtype=torch.int32, device=device)
-        vocab_list = ["_init_"]
-        memory_bank = ItemMemory(vocab_list, dim=HDC_DIM, device=device)
+    global_memory, memory_bank, vocab_list, chunk_idx, fact_count, device = load_brain()
     
     print("===========================================")
     print(" 🌐 NSA Autonomous Web Learner Started 🌐 ")
+    print(f" Loaded Dict: {len(vocab_list)} concepts")
+    print(f" Loaded Chunk {chunk_idx}: {fact_count} / {MAX_FACTS_PER_CHUNK} facts")
     print("===========================================")
-    print("[🛡️ Safety] Auto-Save Enabled: Memory will be flushed to disk after EVERY page.")
     
     try:
         while queue:
+            # Chunk Rollover Logic
+            if fact_count >= MAX_FACTS_PER_CHUNK:
+                print(f"[🛡️ Chunk Limit Reached] Chunk {chunk_idx} is full ({fact_count} facts). Rolling over to Chunk {chunk_idx + 1}...")
+                chunk_idx += 1
+                fact_count = 0
+                global_memory = torch.zeros(HDC_DIM, dtype=torch.int32, device=device)
+                save_brain(global_memory, memory_bank, vocab_list, chunk_idx, fact_count)
+                
             topic = queue.pop(0)
             if topic in visited:
                 continue
@@ -121,19 +157,14 @@ def run_surfing_daemon(start_topic):
             if not text:
                 continue
                 
-            # Add some new links to queue to keep surfing
             queue.extend(random.sample(new_links, min(5, len(new_links))))
             
             print(f"[🧠 Thinking] Extracting knowledge with LLM...")
             triplets = extract_triplets(text)
             
             if not triplets:
-                print("[!] No clear facts found or LLM parse failed. Moving on.")
                 continue
                 
-            print(f"[+] Found {len(triplets)} facts.")
-            
-            # Identify new vocabulary
             new_words = set()
             bound_facts = []
             
@@ -144,14 +175,12 @@ def run_surfing_daemon(start_topic):
                     if word not in vocab_list:
                         new_words.add(word)
                         
-            # Update Brain with new concepts
             if new_words:
                 new_words_list = list(new_words)
                 memory_bank.add_concepts(new_words_list)
-                # vocab_list is referenced inside memory_bank and gets updated automatically
                 print(f"[+] Brain expanded: Learned {len(new_words)} new concepts.")
                 
-            # Fold knowledge into HDC
+            valid_triplets_count = 0
             for t in triplets:
                 if len(t) != 3: continue
                 s, r, o = [str(x).lower().replace(" ", "_") for x in t]
@@ -160,22 +189,20 @@ def run_surfing_daemon(start_topic):
                 vec_o = memory_bank.get_by_name(o)
                 fact_vec = HDC_Math.bind(HDC_Math.bind(vec_s, vec_r), vec_o)
                 bound_facts.append(fact_vec)
-                print(f"  -> Folded: {s} + {r} + {o}")
+                valid_triplets_count += 1
                 
             if bound_facts:
                 global_memory = HDC_Math.bundle([global_memory] + bound_facts)
+                fact_count += valid_triplets_count
                 
-            # CRITICAL: Save brain immediately
-            save_brain(global_memory, memory_bank, vocab_list)
-            print("[💾 Saved] Brain state securely written to disk. Safe to close terminal.")
+            save_brain(global_memory, memory_bank, vocab_list, chunk_idx, fact_count)
+            print(f"[💾 Saved] Chunk {chunk_idx} Progress: {fact_count}/{MAX_FACTS_PER_CHUNK} facts. Safe to close.")
             
-            # Rest to avoid ban
             sleep_time = random.uniform(2.0, 4.0)
-            print(f"[zzZ] Resting for {sleep_time:.1f}s...")
             time.sleep(sleep_time)
             
     except KeyboardInterrupt:
-        print("\n[Stop] Surfing interrupted by user. Brain was safely saved during the last loop.")
+        print("\n[Stop] Surfing interrupted. Brain was safely saved.")
 
 if __name__ == "__main__":
     start_topic = "Artificial_intelligence"

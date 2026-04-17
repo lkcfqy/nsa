@@ -40,6 +40,11 @@ class ItemMemory:
         similarities = torch.matmul(self.memory.float(), search_vector.float()) / self.dim
         idx = torch.argmax(similarities).item()
         return idx, self.names[idx]
+        
+    def query_with_score(self, search_vector):
+        similarities = torch.matmul(self.memory.float(), search_vector.float()) / self.dim
+        idx = torch.argmax(similarities).item()
+        return idx, self.names[idx], similarities[idx].item()
 
     def add_concepts(self, new_names):
         if not new_names:
